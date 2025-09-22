@@ -1,0 +1,142 @@
+version: '3.8'
+
+services:
+  postgres:
+    restart: always
+    container_name: "tbmq-postgres"
+    image: "postgres:16"
+    ports:
+      - "5432:5432"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200m"
+        max-file: "5"
+    environment:
+      POSTGRES_DB: thingsboard_mqtt_broker
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - tbmq-postgres-data:/var/lib/postgresql/data
+    networks:
+      - tbmq-network
+
+  kafka:
+    restart: always
+    container_name: "tbmq-kafka"
+    image: "bitnamilegacy/kafka:3.7.0"
+    ports:
+      - "9092:9092"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200m"
+        max-file: "5"
+    environment:
+      - KAFKA_CFG_ZOOKEEPER_CONNECT=zookeeper:2181
+      - ALLOW_PLAINTEXT_LISTENER=yes
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,PLAINTEXT_HOST://:29092
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      - KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE=true
+    volumes:
+      - tbmq-kafka-data:/bitnami/kafka
+    depends_on:
+      - zookeeper
+    networks:
+      - tbmq-network
+
+  zookeeper:
+    restart: always
+    container_name: "tbmq-zookeeper"
+    image: "bitnami/zookeeper:3.8.1"
+    ports:
+      - "2181:2181"
+    environment:
+      - ALLOW_ANONYMOUS_LOGIN=yes
+    volumes:
+      - tbmq-zookeeper-data:/bitnami/zookeeper
+    networks:
+      - tbmq-network
+
+  tbmq:
+    restart: always
+    container_name: "tbmq-broker"
+    image: "thingsboard/tbmq-node:2.2.0"
+    ports:
+      - "1883:1883"   # MQTT
+      - "8883:8883"   # MQTTS
+      - "8084:8084"   # MQTT over WebSocket
+      - "8085:8085"   # MQTT over WebSocket Secure
+      - "8083:8083"   # Web UI
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200m"
+        max-file: "30"
+    environment:
+      TB_SERVICE_ID: tbmq
+      # Enable JWT token-based authentication
+      SECURITY_JWT_TOKEN_SIGNING_KEY: "${JWT_TOKEN_SIGNING_KEY:-thingsboardmqttbrokerkey}"
+      # Enable SSL for MQTT and WebSocket
+      LISTENER_SSL_ENABLED: "true"
+      LISTENER_SSL_PEM_CERT: "/config/certificates/server.pem"
+      LISTENER_SSL_PEM_KEY: "/config/certificates/server_key.pem"
+      LISTENER_SSL_PEM_KEY_PASSWORD: "${SSL_KEY_PASSWORD:-}"
+    env_file:
+      - tb-mqtt-broker.env
+    volumes:
+      - tbmq-config:/config
+      - tbmq-logs:/var/log/thingsboard-mqtt-broker
+      - ./certificates:/config/certificates
+    depends_on:
+      - postgres
+      - kafka
+    networks:
+      - tbmq-network
+
+  tbmq-integration-executor:
+    restart: always
+    container_name: "tbmq-integration-executor"
+    image: "thingsboard/tbmq-integration-executor:2.2.0"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200m"
+        max-file: "30"
+    environment:
+      TB_SERVICE_ID: tbmq-ie
+    env_file:
+      - tbmq-integration-executor.env
+    volumes:
+      - tbmq-ie-config:/config
+      - tbmq-ie-logs:/var/log/tbmq-integration-executor
+    depends_on:
+      - kafka
+      - tbmq
+    networks:
+      - tbmq-network
+
+  cloudflared:
+    restart: always
+    container_name: "tbmq-cloudflared"
+    image: "cloudflare/cloudflared:latest"
+    command: tunnel run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    volumes:
+      - ./cloudflared:/etc/cloudflared
+    networks:
+      - tbmq-network
+
+networks:
+  tbmq-network:
+    driver: bridge
+
+volumes:
+  tbmq-postgres-data:
+  tbmq-kafka-data:
+  tbmq-zookeeper-data:
+  tbmq-logs:
+  tbmq-config:
+  tbmq-ie-logs:
+  tbmq-ie-config:

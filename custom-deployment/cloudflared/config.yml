@@ -1,0 +1,21 @@
+# Cloudflare Tunnel configuration
+
+# The tunnel token will be provided by the TUNNEL_TOKEN environment variable
+# in the docker-compose.yml file
+
+# Ingress rules define how traffic is routed to your services
+ingress:
+  # Route WebSocket traffic for MQTT
+  - hostname: mqtt.aptium-scanner.local
+    service: wss://tbmq:8085
+    originRequest:
+      noTLSVerify: true
+
+  # Route HTTPS traffic for the web UI
+  - hostname: dashboard.aptium-scanner.local
+    service: https://tbmq:8083
+    originRequest:
+      noTLSVerify: true
+
+  # Catch-all rule to return 404 for any other requests
+  - service: http_status:404
